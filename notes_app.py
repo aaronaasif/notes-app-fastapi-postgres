@@ -7,6 +7,7 @@ Open: http://127.0.0.1:8000/        (the notes page)
 from pathlib import Path
 
 import os
+import re
 import jwt
 from datetime import datetime, timedelta, timezone
 
@@ -15,7 +16,7 @@ SECRET_KEY = os.environ.get("NOTES_SECRET", "dev-only-change-me-dev-only-change-
 if os.environ.get("RENDER") and not os.environ.get("NOTES_SECRET"):
     raise RuntimeError("NOTES_SECRET is not set for RENDER")        # Can't start without a secret key on Render
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -52,7 +53,7 @@ def setup():
                )""" 
         )  
     
-# Create a table for user and password
+    # Create a table for user and password
     with get_db() as db:
         db.execute(
                     """CREATE TABLE IF NOT EXISTS users (
@@ -61,6 +62,21 @@ def setup():
                           password_hash TEXT NOT NULL
                       )"""
                 )
+
+    # Files attached to notes. Deleting a note deletes its files.
+    with get_db() as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS attachments (
+                   id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                   note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                   user_id      INTEGER NOT NULL,
+                   filename     TEXT NOT NULL,
+                   content_type TEXT NOT NULL,
+                   size         INTEGER NOT NULL,
+                   data         BYTEA NOT NULL,
+                   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+               )"""
+        )
 
 setup()
 
@@ -192,6 +208,80 @@ def delete_note(note_id: int, user_id: int = Depends(current_user_id)):
             raise HTTPException(404, "Note not found")
 
 
+# --------------------------------------------------------- ATTACHMENTS
+
+MAX_FILE_BYTES = 2 * 1024 * 1024        # 2 MB per file
+MAX_FILES_PER_NOTE = 5
+
+# The first bytes of a file tell us what it really is, whatever its name says.
+FILE_SIGNATURES = {
+    "application/pdf": b"%PDF-",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/jpeg": b"\xff\xd8\xff",
+}
+
+UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._ -]")
+
+
+def detect_type(filename, data):
+    """Return the file's real content type, or None if it is not allowed."""
+    for content_type, signature in FILE_SIGNATURES.items():
+        if data.startswith(signature):
+            return content_type
+    if filename.lower().endswith(".txt"):
+        try:
+            data.decode("utf-8")
+            return "text/plain"
+        except UnicodeDecodeError:
+            return None
+    return None
+
+
+def clean_filename(name):
+    """Keep only the last part of a path and replace unusual characters."""
+    name = name.replace("\\", "/").split("/")[-1]
+    name = UNSAFE_CHARS.sub("_", name).strip(" .")
+    return name[:100] or "file"
+
+
+def save_file(db, note_id, user_id, filename, content_type, data):
+    """Store one file. Returns its new id. (Later: object storage instead.)"""
+    row = db.execute(
+        """INSERT INTO attachments (note_id, user_id, filename, content_type, size, data)
+           VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+        (note_id, user_id, filename, content_type, len(data), data),
+    ).fetchone()
+    return row["id"]
+
+# Upload a file for a note. Check the size, type, and number of files.
+@app.post("/notes/{note_id}/attachments", status_code=201)
+def upload_attachment(note_id: int, file: UploadFile = File(...),
+                      user_id: int = Depends(current_user_id)):
+    data = file.file.read(MAX_FILE_BYTES + 1)          # read one byte past the limit
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(413, "The file is larger than 2 MB.")
+    if not data:
+        raise HTTPException(400, "The file is empty.")
+
+    content_type = detect_type(file.filename or "", data)
+    if content_type is None:
+        raise HTTPException(415, "Only PDF, PNG, JPG and TXT files are allowed.")
+    filename = clean_filename(file.filename or "file")
+
+    with get_db() as db:
+        note = db.execute("SELECT id FROM notes WHERE id = %s AND user_id = %s",
+                          (note_id, user_id)).fetchone()
+        if note is None:
+            raise HTTPException(404, "Note not found")
+        count = db.execute("SELECT count(*) AS n FROM attachments WHERE note_id = %s",
+                           (note_id,)).fetchone()["n"]
+        if count >= MAX_FILES_PER_NOTE:
+            raise HTTPException(409, "A note can have at most 5 files.")
+        new_id = save_file(db, note_id, user_id, filename, content_type, data)
+
+    return {"id": new_id, "note_id": note_id, "filename": filename,
+            "content_type": content_type, "size": len(data)}
+
 # --------------------------------------------------------------- PAGE
 
 PAGE = """<!doctype html>
@@ -204,7 +294,7 @@ PAGE = """<!doctype html>
 
   :root {
         --bg: #f6f3ee;  --card: #ffffff;  --ink: #15171c;  --muted: #636875;  --line: #e4dfd6;
-        --accent: #d9480f;  --accent-soft: #fbe6da;
+        --accent: #d9480f;  --accent-soft: #fbe6da; 
         --danger: #b42318;  --danger-bg: #fdecea;
         --radius: 8px;
         --s1: 8px;  --s2: 12px;  --s3: 16px;  --s4: 24px;
