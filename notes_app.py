@@ -17,7 +17,7 @@ if os.environ.get("RENDER") and not os.environ.get("NOTES_SECRET"):
     raise RuntimeError("NOTES_SECRET is not set for RENDER")        # Can't start without a secret key on Render
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from fastapi import Depends
@@ -253,6 +253,7 @@ def save_file(db, note_id, user_id, filename, content_type, data):
     ).fetchone()
     return row["id"]
 
+
 # Upload a file for a note. Check the size, type, and number of files.
 @app.post("/notes/{note_id}/attachments", status_code=201)
 def upload_attachment(note_id: int, file: UploadFile = File(...),
@@ -281,6 +282,63 @@ def upload_attachment(note_id: int, file: UploadFile = File(...),
 
     return {"id": new_id, "note_id": note_id, "filename": filename,
             "content_type": content_type, "size": len(data)}
+
+# Returns the file's metadata and contents, or 404 if not found. (Later: object storage instead.)
+def load_file(db, attachment_id, user_id):
+    """Return one file with its contents, or None. (Later: object storage instead.)"""
+    return db.execute(
+        """SELECT filename, content_type, data FROM attachments
+           WHERE id = %s AND user_id = %s""",
+        (attachment_id, user_id),
+    ).fetchone()
+
+# Delete one file. Returns True if it existed. (Later: object storage instead.)
+def delete_file(db, attachment_id, user_id):
+    """Delete one file. Returns True if it existed. (Later: object storage instead.)"""
+    cur = db.execute("DELETE FROM attachments WHERE id = %s AND user_id = %s",
+                     (attachment_id, user_id))
+    return cur.rowcount > 0
+
+
+# List a note's files: details only, not the contents
+@app.get("/notes/{note_id}/attachments")
+def list_attachments(note_id: int, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        note = db.execute("SELECT id FROM notes WHERE id = %s AND user_id = %s",
+                          (note_id, user_id)).fetchone()
+        if note is None:
+            raise HTTPException(404, "Note not found")
+        return db.execute(
+            """SELECT id, filename, content_type, size, created_at FROM attachments
+               WHERE note_id = %s ORDER BY id""",
+            (note_id,),
+        ).fetchall()
+
+
+# Download one file
+@app.get("/attachments/{attachment_id}")
+def download_attachment(attachment_id: int, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        row = load_file(db, attachment_id, user_id)
+    if row is None:
+        raise HTTPException(404, "File not found")
+    return Response(
+        content=row["data"],
+        media_type=row["content_type"],
+        headers={
+            "Content-Disposition": f'attachment; filename="{row["filename"]}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# Delete one file
+@app.delete("/attachments/{attachment_id}", status_code=204)
+def delete_attachment(attachment_id: int, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        if not delete_file(db, attachment_id, user_id):
+            raise HTTPException(404, "File not found")
+
 
 # --------------------------------------------------------------- PAGE
 
