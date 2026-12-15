@@ -396,6 +396,8 @@ PAGE = """<!doctype html>
   .edit:hover { background: var(--accent-soft); }
   .del { background: transparent; color: var(--danger); padding: 6px 10px; font-size: 14px; }
   .del:hover { background: var(--danger-bg); }
+  .del.confirming { background: var(--danger); color: #fff; }
+  .del.confirming:hover { background: var(--danger); }
   .cancel { background: transparent; color: var(--muted); border: 1px solid var(--line); }
   .cancel:hover { background: var(--bg); }
   .logout, .signup { background: transparent; color: var(--accent); border: 1px solid var(--accent); padding: 6px 14px; font-size: 14px; white-space: nowrap; }
@@ -716,6 +718,27 @@ PAGE = """<!doctype html>
         updateDoneCount();  // Update the done count after drawing notes
     }
 
+    
+    // First click asks "Confirm?"; a second click within 3 seconds runs the action.
+    function confirmThen(btn, action) {
+        const reset = () => {
+            clearTimeout(btn.confirmTimer);
+            btn.confirmTimer = null;
+            btn.textContent = btn.dataset.label;
+            btn.classList.remove("confirming");
+        };
+        if (btn.confirmTimer) {           // second click: do it
+            reset();
+            action();
+            return;
+        }
+        btn.dataset.label = btn.textContent;     // first click: ask
+        btn.textContent = "Confirm?";
+        btn.classList.add("confirming");
+        btn.confirmTimer = setTimeout(reset, 3000);
+    }
+
+    
     // Build one note card. textContent keeps user text safe (never run as HTML).
     function drawNote(n) {
         const card = document.createElement("div");
@@ -741,7 +764,11 @@ PAGE = """<!doctype html>
         const del = document.createElement("button");
         del.className = "del";
         del.textContent = "Delete";
-        del.addEventListener("click", async () => { del.disabled = true; await removeNote(n.id, card); del.disabled = false; });
+        del.addEventListener("click", () => confirmThen(del, async () => {
+            del.disabled = true;
+            await removeNote(n.id, card);
+            del.disabled = false;
+        }));
 
         //add edit button to each note card 
         const edit = document.createElement("button");
@@ -952,7 +979,7 @@ PAGE = """<!doctype html>
         const rm = document.createElement("button");
         rm.className = "del";
         rm.textContent = "Delete";
-        rm.addEventListener("click", async () => {
+                rm.addEventListener("click", () => confirmThen(rm, async () => {
             rm.disabled = true;
             showCardError(panel, "");
             try {
@@ -963,7 +990,7 @@ PAGE = """<!doctype html>
                 showCardError(panel, err.name === "AbortError" ? netMessage(err) : err.message);
                 rm.disabled = false;
             }
-        });
+        }));
 
         row.append(name, size, get, rm);
         return row;
