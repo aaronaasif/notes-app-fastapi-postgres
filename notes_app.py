@@ -7,6 +7,7 @@ Open: http://127.0.0.1:8000/        (the notes page)
 from pathlib import Path
 
 import os
+import re
 import jwt
 from datetime import datetime, timedelta, timezone
 
@@ -15,8 +16,8 @@ SECRET_KEY = os.environ.get("NOTES_SECRET", "dev-only-change-me-dev-only-change-
 if os.environ.get("RENDER") and not os.environ.get("NOTES_SECRET"):
     raise RuntimeError("NOTES_SECRET is not set for RENDER")        # Can't start without a secret key on Render
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from fastapi import Depends
@@ -40,28 +41,38 @@ def get_db():
 
 # Create the notes table if it doesn't exist
 def setup():
-    """Create the table the first time the app starts."""
+    """Create the tables the first time the app starts.
+    Deleting a user deletes their notes; deleting a note deletes its files."""
     with get_db() as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS users (
+                   id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                   email         TEXT NOT NULL UNIQUE,
+                   password_hash TEXT NOT NULL
+               )"""
+        )
         db.execute(
             """CREATE TABLE IF NOT EXISTS notes (
-                   id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                   title TEXT NOT NULL,
-                   body  TEXT NOT NULL DEFAULT '',
-                   done  BOOLEAN NOT NULL DEFAULT FALSE,
-                   user_id INTEGER NOT NULL
-               )""" 
-        )  
-    
-# Create a table for user and password
-    with get_db() as db:
+                   id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                   title   TEXT NOT NULL,
+                   body    TEXT NOT NULL DEFAULT '',
+                   done    BOOLEAN NOT NULL DEFAULT FALSE,
+                   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
+               )"""
+        )
         db.execute(
-                    """CREATE TABLE IF NOT EXISTS users (
-                          id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                          email TEXT NOT NULL UNIQUE,
-                          password_hash TEXT NOT NULL
-                      )"""
-                )
-
+            """CREATE TABLE IF NOT EXISTS attachments (
+                   id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                   note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+                   user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                   filename     TEXT NOT NULL,
+                   content_type TEXT NOT NULL,
+                   size         INTEGER NOT NULL,
+                   data         BYTEA NOT NULL,
+                   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+               )"""
+        )
+          
 setup()
 
 # class for note data
@@ -178,7 +189,9 @@ def get_note(note_id: int, user_id: int = Depends(current_user_id)):
 def list_notes(user_id: int = Depends(current_user_id)):
     with get_db() as db:
         return db.execute(
-            "SELECT id, title, body, done FROM notes WHERE user_id = %s ORDER BY id DESC",
+            """SELECT n.id, n.title, n.body, n.done,
+                    (SELECT count(*) FROM attachments a WHERE a.note_id = n.id) AS files
+               FROM notes n WHERE n.user_id = %s ORDER BY n.id DESC""",
             (user_id,),
         ).fetchall()
 
@@ -192,6 +205,150 @@ def delete_note(note_id: int, user_id: int = Depends(current_user_id)):
             raise HTTPException(404, "Note not found")
 
 
+# --------------------------------------------------------- ATTACHMENTS
+
+MAX_FILE_BYTES = 2 * 1024 * 1024        # 2 MB per file
+MAX_FILES_PER_NOTE = 5
+
+# The first bytes of a file tell us what it really is, whatever its name says.
+FILE_SIGNATURES = {
+    "application/pdf": b"%PDF-",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/jpeg": b"\xff\xd8\xff",
+}
+
+UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._ -]")
+
+
+def detect_type(filename, data):
+    """Return the file's real content type, or None if it is not allowed."""
+    for content_type, signature in FILE_SIGNATURES.items():
+        if data.startswith(signature):
+            return content_type
+    if filename.lower().endswith(".txt"):
+        try:
+            data.decode("utf-8")
+            return "text/plain"
+        except UnicodeDecodeError:
+            return None
+    return None
+
+
+def clean_filename(name):
+    """Keep only the last part of a path and replace unusual characters."""
+    name = name.replace("\\", "/").split("/")[-1]
+    name = UNSAFE_CHARS.sub("_", name).strip(" .")
+    return name[:100] or "file"
+
+
+def save_file(db, note_id, user_id, filename, content_type, data):
+    """Store one file. Returns its new id. (Later: object storage instead.)"""
+    row = db.execute(
+        """INSERT INTO attachments (note_id, user_id, filename, content_type, size, data)
+           VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+        (note_id, user_id, filename, content_type, len(data), data),
+    ).fetchone()
+    return row["id"]
+
+
+# Upload a file for a note. Check the size, type, and number of files.
+@app.post("/notes/{note_id}/attachments", status_code=201)
+def upload_attachment(note_id: int, file: UploadFile = File(...),
+                      user_id: int = Depends(current_user_id)):
+    data = file.file.read(MAX_FILE_BYTES + 1)          # read one byte past the limit
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(413, "The file is larger than 2 MB.")
+    if not data:
+        raise HTTPException(400, "The file is empty.")
+
+    content_type = detect_type(file.filename or "", data)
+    if content_type is None:
+        raise HTTPException(415, "Only PDF, PNG, JPG and TXT files are allowed.")
+    filename = clean_filename(file.filename or "file")
+
+    with get_db() as db:
+        note = db.execute("SELECT id FROM notes WHERE id = %s AND user_id = %s",
+                          (note_id, user_id)).fetchone()
+        if note is None:
+            raise HTTPException(404, "Note not found")
+        count = db.execute("SELECT count(*) AS n FROM attachments WHERE note_id = %s",
+                           (note_id,)).fetchone()["n"]
+        if count >= MAX_FILES_PER_NOTE:
+            raise HTTPException(409, "A note can have at most 5 files.")
+        new_id = save_file(db, note_id, user_id, filename, content_type, data)
+
+    return {"id": new_id, "note_id": note_id, "filename": filename,
+            "content_type": content_type, "size": len(data)}
+
+# Returns the file's metadata and contents, or 404 if not found. (Later: object storage instead.)
+def load_file(db, attachment_id, user_id):
+    """Return one file with its contents, or None. (Later: object storage instead.)"""
+    return db.execute(
+        """SELECT filename, content_type, data FROM attachments
+           WHERE id = %s AND user_id = %s""",
+        (attachment_id, user_id),
+    ).fetchone()
+
+# Delete one file. Returns True if it existed. (Later: object storage instead.)
+def delete_file(db, attachment_id, user_id):
+    """Delete one file. Returns True if it existed. (Later: object storage instead.)"""
+    cur = db.execute("DELETE FROM attachments WHERE id = %s AND user_id = %s",
+                     (attachment_id, user_id))
+    return cur.rowcount > 0
+
+
+# List a note's files: details only, not the contents
+@app.get("/notes/{note_id}/attachments")
+def list_attachments(note_id: int, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        note = db.execute("SELECT id FROM notes WHERE id = %s AND user_id = %s",
+                          (note_id, user_id)).fetchone()
+        if note is None:
+            raise HTTPException(404, "Note not found")
+        return db.execute(
+            """SELECT id, filename, content_type, size, created_at FROM attachments
+               WHERE note_id = %s ORDER BY id""",
+            (note_id,),
+        ).fetchall()
+
+
+# Download one file
+@app.get("/attachments/{attachment_id}")
+def download_attachment(attachment_id: int, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        row = load_file(db, attachment_id, user_id)
+    if row is None:
+        raise HTTPException(404, "File not found")
+    return Response(
+        content=row["data"],
+        media_type=row["content_type"],
+        headers={
+            "Content-Disposition": f'attachment; filename="{row["filename"]}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# Delete one file
+@app.delete("/attachments/{attachment_id}", status_code=204)
+def delete_attachment(attachment_id: int, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        if not delete_file(db, attachment_id, user_id):
+            raise HTTPException(404, "File not found")
+
+class DeleteAccount(BaseModel):
+    password: str
+
+# Delete the current user's account after verifying their password
+@app.delete("/me", status_code=204)
+def delete_account(body: DeleteAccount, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE id = %s",
+                         (user_id,)).fetchone()
+        if not row or not ph.verify(body.password, row["password_hash"]):
+            raise HTTPException(403, "Wrong password")
+        db.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
 # --------------------------------------------------------------- PAGE
 
 PAGE = """<!doctype html>
@@ -204,7 +361,7 @@ PAGE = """<!doctype html>
 
   :root {
         --bg: #f6f3ee;  --card: #ffffff;  --ink: #15171c;  --muted: #636875;  --line: #e4dfd6;
-        --accent: #d9480f;  --accent-soft: #fbe6da;
+        --accent: #d9480f;  --accent-soft: #fbe6da; 
         --danger: #b42318;  --danger-bg: #fdecea;
         --radius: 8px;
         --s1: 8px;  --s2: 12px;  --s3: 16px;  --s4: 24px;
@@ -246,6 +403,8 @@ PAGE = """<!doctype html>
   .edit:hover { background: var(--accent-soft); }
   .del { background: transparent; color: var(--danger); padding: 6px 10px; font-size: 14px; }
   .del:hover { background: var(--danger-bg); }
+  .del.confirming { background: var(--danger); color: #fff; }
+  .del.confirming:hover { background: var(--danger); }
   .cancel { background: transparent; color: var(--muted); border: 1px solid var(--line); }
   .cancel:hover { background: var(--bg); }
   .logout, .signup { background: transparent; color: var(--accent); border: 1px solid var(--accent); padding: 6px 14px; font-size: 14px; white-space: nowrap; }
@@ -254,7 +413,7 @@ PAGE = """<!doctype html>
   .actions { display: flex; gap: var(--s1); }
 
   /* note cards */
-  .note { display: grid; grid-template-columns: auto 1fr auto auto; gap: var(--s2); align-items: start;
+  .note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: var(--s2); align-items: start;
           background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
           padding: var(--s3); margin-bottom: var(--s2); transition: border-color .15s, box-shadow .15s; }
   .note:hover { box-shadow: 0 2px 10px rgba(21, 23, 28, .06); }
@@ -267,11 +426,40 @@ PAGE = """<!doctype html>
   .note.done { opacity: .65; border-left-color: var(--line); }   /* done note: quiet edge */
   .note.done h3 { text-decoration: line-through; color: var(--muted); }
   
+  /* files button and panel */
+  .files { background: transparent; color: var(--accent); padding: 6px 10px; font-size: 14px;
+           display: inline-flex; align-items: center; gap: 6px; }
+  .files:hover, .files[aria-expanded="true"] { background: var(--accent-soft); }
+  .files .count { background: var(--accent-soft); color: var(--accent); border-radius: 999px;
+                  padding: 0 7px; font-size: 12px; line-height: 18px; }
+  .files[aria-expanded="true"] .count, .files:hover .count { background: #fff; }
+  button:focus { outline: none; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .files-panel { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1);
+                 border-top: 1px solid var(--line); padding-top: var(--s2); }
+  .file-row { display: flex; align-items: center; gap: var(--s2); font-size: 14px; min-width: 0; }
+  .file-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-row .size { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .file-row button { padding: 4px 8px; font-size: 13px; }
+  .files-panel .hint { color: var(--muted); font-size: 14px; margin: 0; }
+  .attach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); margin-top: var(--s1); }
+  .attach input[type=file] { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--muted);
+                             background: #fff; border: 1px dashed var(--line); border-radius: var(--radius);
+                             padding: 5px; cursor: pointer; }
+  .attach input[type=file]:hover { border-color: var(--accent); }
+  .attach input[type=file]::file-selector-button { font: inherit; font-weight: 600; color: var(--accent);
+                             background: var(--accent-soft); border: 0; border-radius: 6px;
+                             padding: 6px 12px; margin-right: 10px; cursor: pointer; }
+  .attach .submit { padding: 8px 16px; font-size: 14px; }
+
   @media (max-width: 480px) {
-    .note { grid-template-columns: auto auto 1fr; }
-    .note > :nth-child(2) { grid-column: 2 / -1; }          /* text spans columns 2 and 3 */
-    .note .edit { grid-column: 2; grid-row: 2; }            /* second row, under the text */
-    .note .del  { grid-column: 3; grid-row: 2; justify-self: start; }
+    .note { grid-template-columns: auto auto auto minmax(0, 1fr); }
+    .note > :nth-child(2) { grid-column: 2 / -1; }          /* text spans the rest of the row */
+    .note .files { grid-column: 2; grid-row: 2; }           /* second row, under the text */
+    .note .edit  { grid-column: 3; grid-row: 2; }
+    .note .del   { grid-column: 4; grid-row: 2; justify-self: start; }
+    .file-row { gap: var(--s1); }
+    .attach input[type=file] { flex-basis: 100%; }   /* picker on its own line, Attach below */
   }
 
   /*messages and empty state */
@@ -287,6 +475,12 @@ PAGE = """<!doctype html>
 
   /*Setting the width of the login form button to 100 percent for better UX on mobile devices*/
   #auth-form button { width: 100%; padding: 12px 16px; font-size: 16px; }
+
+  /* delete account, kept at the bottom */
+  .danger { margin-top: 48px; padding-top: var(--s3); border-top: 1px solid var(--line); }
+  .danger summary { cursor: pointer; color: var(--danger); font-weight: 600; font-size: 14px; }
+  .danger form { margin: var(--s2) 0 0; }
+  .danger .del { justify-self: start; border: 1px solid var(--danger); }
 
 </style>
 </head>
@@ -316,6 +510,16 @@ PAGE = """<!doctype html>
     </form>
 
     <div id="list"></div>
+
+    <!-- Delete account section -->
+    <details class="danger">
+      <summary>Delete account</summary>
+      <form id="delete-form">
+        <input type="password" id="del-pw" placeholder="Enter your password to confirm" required>
+        <button class="del" type="submit">Delete forever</button>
+        <p class="msg" id="del-msg"></p>
+      </form>
+    </details>
 
   </section>
   
@@ -359,7 +563,7 @@ PAGE = """<!doctype html>
     function showError(text) { msgEl.textContent = text || ""; }
     // Show a message inside one note card (creates the line the first time).
     function showCardError(card, text) {
-        let m = card.querySelector(".msg");
+        let m = card.querySelector(":scope > .msg");
         if (!m) {
             m = document.createElement("p");
             m.className = "msg";
@@ -510,7 +714,37 @@ PAGE = """<!doctype html>
         showAuthError("");
     });
 
-    
+    // Delete account: password check on the server, then back to the login card.
+    const delForm = document.getElementById("delete-form");
+    const delMsg  = document.getElementById("del-msg");
+    delForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const btn = delForm.querySelector("button");
+        confirmThen(btn, async () => {
+            delMsg.textContent = "";
+            btn.disabled = true;
+            try {
+                const res = await api("/me", {
+                    method: "DELETE",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ password: document.getElementById("del-pw").value }),
+                });
+                if (res.status === 204) {
+                    delForm.reset();
+                    delForm.closest("details").open = false;
+                    logoutEl.click();                              // same cleanup as Log Out
+                    showAuthNotice("Your account and all your notes were deleted.");
+                    return;
+                }
+                delMsg.textContent = res.status === 403 ? "Wrong password." : "Could not delete the account.";
+            } catch (err) {
+                delMsg.textContent = netMessage(err);
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+
     // Function to update the done count based on the current notes in the list
     function updateDoneCount() {
         const total = listEl.querySelectorAll(".note").length;
@@ -537,6 +771,27 @@ PAGE = """<!doctype html>
         updateDoneCount();  // Update the done count after drawing notes
     }
 
+    
+    // First click asks "Confirm?"; a second click within 3 seconds runs the action.
+    function confirmThen(btn, action) {
+        const reset = () => {
+            clearTimeout(btn.confirmTimer);
+            btn.confirmTimer = null;
+            btn.textContent = btn.dataset.label;
+            btn.classList.remove("confirming");
+        };
+        if (btn.confirmTimer) {           // second click: do it
+            reset();
+            action();
+            return;
+        }
+        btn.dataset.label = btn.textContent;     // first click: ask
+        btn.textContent = "Confirm?";
+        btn.classList.add("confirming");
+        btn.confirmTimer = setTimeout(reset, 3000);
+    }
+
+    
     // Build one note card. textContent keeps user text safe (never run as HTML).
     function drawNote(n) {
         const card = document.createElement("div");
@@ -562,14 +817,27 @@ PAGE = """<!doctype html>
         const del = document.createElement("button");
         del.className = "del";
         del.textContent = "Delete";
-        del.addEventListener("click", async () => { del.disabled = true; await removeNote(n.id, card); del.disabled = false; });
+        del.addEventListener("click", () => confirmThen(del, async () => {
+            del.disabled = true;
+            await removeNote(n.id, card);
+            del.disabled = false;
+        }));
 
         //add edit button to each note card 
         const edit = document.createElement("button");
         edit.className = "edit";
         edit.textContent = "Edit";
         edit.addEventListener("click", () => startEdit(card, n));
-        card.append(box, text, edit, del);          // edit button goes before del
+        
+        // files button: opens a panel with this note's attachments
+        const files = document.createElement("button");
+        files.className = "files";
+        files.setAttribute("aria-expanded", "false");
+        setFilesLabel(files, n.files);
+        files.addEventListener("click", () => toggleFiles(n, card, files));
+
+        card.append(box, text, files, edit, del);          // edit button goes before del
+        
         return card;
     }
 
@@ -680,6 +948,175 @@ PAGE = """<!doctype html>
         } catch (err) {
             showCardError(card, netMessage(err));
         } 
+    }
+
+    // ---- Attachments ----
+    const MAX_UPLOAD = 2 * 1024 * 1024;
+
+    function formatSize(bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+        return (bytes / 1024 / 1024).toFixed(1) + " MB";
+    }
+
+    function setFilesLabel(btn, count) {
+        btn.textContent = "Files";
+        if (count) {
+            const pill = document.createElement("span");
+            pill.className = "count";
+            pill.textContent = count;
+            btn.appendChild(pill);
+        }
+    }
+
+    // Open or close the files panel inside a note card.
+    async function toggleFiles(n, card, btn) {
+        const open = card.querySelector(".files-panel");
+        if (open) {
+            open.remove();
+            btn.setAttribute("aria-expanded", "false");
+            return;
+        }
+        const panel = document.createElement("div");
+        panel.className = "files-panel";
+        card.appendChild(panel);
+        btn.setAttribute("aria-expanded", "true");
+        await loadFiles(n, panel, btn);
+    }
+
+    // Ask the API for the note's files and draw the list and the attach form.
+    async function loadFiles(n, panel, btn) {
+        let list;
+        try {
+            const res = await api("/notes/" + n.id + "/attachments");
+            if (!res.ok) throw new Error("Could not load the files.");
+            list = await res.json();
+        } catch (err) {
+            panel.replaceChildren();
+            showCardError(panel, err.name === "AbortError" ? netMessage(err) : "Could not load the files.");
+            return;
+        }
+        n.files = list.length;
+        setFilesLabel(btn, list.length);
+
+        panel.replaceChildren();
+        if (list.length === 0) {
+            const p = document.createElement("p");
+            p.className = "hint";
+            p.textContent = "No files yet.";
+            panel.appendChild(p);
+        }
+        for (const f of list) panel.appendChild(drawFile(f, n, panel, btn));
+        panel.appendChild(attachForm(n, panel, btn, list.length));
+    }
+
+    // One row: name, size, Download, Delete.
+    function drawFile(f, n, panel, btn) {
+        const row = document.createElement("div");
+        row.className = "file-row";
+
+        const name = document.createElement("span");
+        name.className = "name";
+        name.textContent = f.filename;
+        name.title = f.filename;
+
+        const size = document.createElement("span");
+        size.className = "size";
+        size.textContent = formatSize(f.size);
+
+        const get = document.createElement("button");
+        get.className = "edit";
+        get.textContent = "Download";
+        get.addEventListener("click", () => downloadFile(f, get, panel));
+
+        const rm = document.createElement("button");
+        rm.className = "del";
+        rm.textContent = "Delete";
+                rm.addEventListener("click", () => confirmThen(rm, async () => {
+            rm.disabled = true;
+            showCardError(panel, "");
+            try {
+                const res = await api("/attachments/" + f.id, { method: "DELETE" });
+                if (!res.ok && res.status !== 404) throw new Error("Could not delete the file.");
+                await loadFiles(n, panel, btn);
+            } catch (err) {
+                showCardError(panel, err.name === "AbortError" ? netMessage(err) : err.message);
+                rm.disabled = false;
+            }
+        }));
+
+        row.append(name, size, get, rm);
+        return row;
+    }
+
+    // A link cannot send the login token, so fetch the file with it,
+    // then hand the bytes to the browser as a temporary download link.
+    async function downloadFile(f, button, panel) {
+        button.disabled = true;
+        showCardError(panel, "");
+        try {
+            const res = await api("/attachments/" + f.id);
+            if (!res.ok) throw new Error("Could not download the file.");
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = f.filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (err) {
+            showCardError(panel, err.name === "AbortError" ? netMessage(err) : err.message);
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    // File picker and Attach button (hidden once the note has 5 files).
+    function attachForm(n, panel, btn, count) {
+        const wrap = document.createElement("div");
+        wrap.className = "attach";
+        if (count >= 5) {
+            const p = document.createElement("p");
+            p.className = "hint";
+            p.textContent = "This note has the maximum of 5 files.";
+            wrap.appendChild(p);
+            return wrap;
+        }
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".pdf,.png,.jpg,.jpeg,.txt";
+        input.setAttribute("aria-label", "Choose a file to attach");
+
+        const up = document.createElement("button");
+        up.className = "submit";
+        up.textContent = "Attach";
+        up.addEventListener("click", async () => {
+            const file = input.files[0];
+            if (!file) { showCardError(panel, "Choose a file first."); return; }
+            if (file.size > MAX_UPLOAD) { showCardError(panel, "The file is larger than 2 MB."); return; }
+            showCardError(panel, "");
+            up.disabled = true;
+            const body = new FormData();          // no Content-Type header: the browser sets it
+            body.append("file", file);
+            try {
+                const res = await api("/notes/" + n.id + "/attachments", { method: "POST", body });
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    showCardError(panel, data.detail || "Could not upload the file.");
+                    up.disabled = false;
+                    return;
+                }
+                await loadFiles(n, panel, btn);
+            } catch (err) {
+                showCardError(panel, netMessage(err));
+                up.disabled = false;
+            }
+        });
+
+        wrap.append(input, up);
+        return wrap;
     }
 
     // check for a token and load the notes if it is valid
