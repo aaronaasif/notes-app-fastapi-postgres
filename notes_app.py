@@ -41,35 +41,30 @@ def get_db():
 
 # Create the notes table if it doesn't exist
 def setup():
-    """Create the table the first time the app starts."""
+    """Create the tables the first time the app starts.
+    Deleting a user deletes their notes; deleting a note deletes its files."""
     with get_db() as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS users (
+                   id            INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                   email         TEXT NOT NULL UNIQUE,
+                   password_hash TEXT NOT NULL
+               )"""
+        )
         db.execute(
             """CREATE TABLE IF NOT EXISTS notes (
-                   id    INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                   title TEXT NOT NULL,
-                   body  TEXT NOT NULL DEFAULT '',
-                   done  BOOLEAN NOT NULL DEFAULT FALSE,
-                   user_id INTEGER NOT NULL
-               )""" 
-        )  
-    
-    # Create a table for user and password
-    with get_db() as db:
-        db.execute(
-                    """CREATE TABLE IF NOT EXISTS users (
-                          id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                          email TEXT NOT NULL UNIQUE,
-                          password_hash TEXT NOT NULL
-                      )"""
-                )
-
-    # Files attached to notes. Deleting a note deletes its files.
-    with get_db() as db:
+                   id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                   title   TEXT NOT NULL,
+                   body    TEXT NOT NULL DEFAULT '',
+                   done    BOOLEAN NOT NULL DEFAULT FALSE,
+                   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
+               )"""
+        )
         db.execute(
             """CREATE TABLE IF NOT EXISTS attachments (
                    id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                    note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
-                   user_id      INTEGER NOT NULL,
+                   user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                    filename     TEXT NOT NULL,
                    content_type TEXT NOT NULL,
                    size         INTEGER NOT NULL,
@@ -77,7 +72,7 @@ def setup():
                    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
                )"""
         )
-
+          
 setup()
 
 # class for note data
@@ -341,6 +336,18 @@ def delete_attachment(attachment_id: int, user_id: int = Depends(current_user_id
         if not delete_file(db, attachment_id, user_id):
             raise HTTPException(404, "File not found")
 
+class DeleteAccount(BaseModel):
+    password: str
+
+# Delete the current user's account after verifying their password
+@app.delete("/me", status_code=204)
+def delete_account(body: DeleteAccount, user_id: int = Depends(current_user_id)):
+    with get_db() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE id = %s",
+                         (user_id,)).fetchone()
+        if not row or not ph.verify(body.password, row["password_hash"]):
+            raise HTTPException(403, "Wrong password")
+        db.execute("DELETE FROM users WHERE id = %s", (user_id,))
 
 # --------------------------------------------------------------- PAGE
 
@@ -469,6 +476,12 @@ PAGE = """<!doctype html>
   /*Setting the width of the login form button to 100 percent for better UX on mobile devices*/
   #auth-form button { width: 100%; padding: 12px 16px; font-size: 16px; }
 
+  /* delete account, kept at the bottom */
+  .danger { margin-top: 48px; padding-top: var(--s3); border-top: 1px solid var(--line); }
+  .danger summary { cursor: pointer; color: var(--danger); font-weight: 600; font-size: 14px; }
+  .danger form { margin: var(--s2) 0 0; }
+  .danger .del { justify-self: start; border: 1px solid var(--danger); }
+
 </style>
 </head>
 <body>
@@ -497,6 +510,16 @@ PAGE = """<!doctype html>
     </form>
 
     <div id="list"></div>
+
+    <!-- Delete account section -->
+    <details class="danger">
+      <summary>Delete account</summary>
+      <form id="delete-form">
+        <input type="password" id="del-pw" placeholder="Enter your password to confirm" required>
+        <button class="del" type="submit">Delete forever</button>
+        <p class="msg" id="del-msg"></p>
+      </form>
+    </details>
 
   </section>
   
@@ -691,7 +714,37 @@ PAGE = """<!doctype html>
         showAuthError("");
     });
 
-    
+    // Delete account: password check on the server, then back to the login card.
+    const delForm = document.getElementById("delete-form");
+    const delMsg  = document.getElementById("del-msg");
+    delForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const btn = delForm.querySelector("button");
+        confirmThen(btn, async () => {
+            delMsg.textContent = "";
+            btn.disabled = true;
+            try {
+                const res = await api("/me", {
+                    method: "DELETE",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ password: document.getElementById("del-pw").value }),
+                });
+                if (res.status === 204) {
+                    delForm.reset();
+                    delForm.closest("details").open = false;
+                    logoutEl.click();                              // same cleanup as Log Out
+                    showAuthNotice("Your account and all your notes were deleted.");
+                    return;
+                }
+                delMsg.textContent = res.status === 403 ? "Wrong password." : "Could not delete the account.";
+            } catch (err) {
+                delMsg.textContent = netMessage(err);
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+
     // Function to update the done count based on the current notes in the list
     function updateDoneCount() {
         const total = listEl.querySelectorAll(".note").length;
