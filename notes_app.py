@@ -4,6 +4,9 @@ Run:  uvicorn notes_app:app --reload
 Open: http://127.0.0.1:8000/        (the notes page)
       http://127.0.0.1:8000/docs    (automatic API test page)
 """
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
 from pathlib import Path
 
 import os
@@ -424,6 +427,51 @@ permanently and straight away. Nothing is kept.</p>
 and we will delete your account within 7 days.</p>
 """)
 
+#--------------------------------------------------------------- PWA
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+
+@app.get("/manifest.json")
+def manifest():
+    return JSONResponse({
+        "name": "Notes", "short_name": "Notes",
+        "start_url": "/", "scope": "/", "display": "standalone",
+        "background_color": "#f6f3ee", "theme_color": "#d9480f",
+        "id": "/",
+        "description": "Simple notes with file attachments. Add, tick off and organise your notes.",
+        "icons": [
+            {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+            {"src": "/static/icon-maskable-512.png", "sizes": "512x512",
+             "type": "image/png", "purpose": "maskable"},
+        ],
+    }, media_type="application/manifest+json")
+
+# Service worker: must be served from the root so it controls the whole app.
+SW_JS = """
+const CACHE = "notes-v1";
+self.addEventListener("install", e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(["/offline", "/static/icon-192.png"])));
+  self.skipWaiting();
+});
+self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+// Pages: try the network; if offline, show the offline page. API calls are never cached.
+self.addEventListener("fetch", e => {
+  if (e.request.mode === "navigate") {
+    e.respondWith(fetch(e.request).catch(() => caches.match("/offline")));
+  }
+});
+"""
+
+@app.get("/sw.js")
+def service_worker():
+    return Response(SW_JS, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache"})
+
+@app.get("/offline", response_class=HTMLResponse)
+def offline():
+    return simple_page("Offline", """<h1>You're offline</h1>
+<p class="sub">Notes needs an internet connection. Check your connection and try again.</p>""")
+
 # --------------------------------------------------------------- PAGE
 
 PAGE = """<!doctype html>
@@ -431,6 +479,9 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#d9480f">
+<link rel="icon" href="/static/icon-192.png">
 <title>Notes</title>
 <style>
 
@@ -1203,6 +1254,9 @@ PAGE = """<!doctype html>
 
     // check for a token and load the notes if it is valid
     init();  
+
+    // Register the service worker for offline support
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
 
 </script>
 </body>
