@@ -349,6 +349,81 @@ def delete_account(body: DeleteAccount, user_id: int = Depends(current_user_id))
             raise HTTPException(403, "Wrong password")
         db.execute("DELETE FROM users WHERE id = %s", (user_id,))
 
+
+# ------------------------------------------------------ PUBLIC PAGES
+CONTACT_EMAIL = "teamsebt11@gmail.com"     # ← put your support email here
+APP_NAME = "Notes"
+
+def simple_page(title, body_html):
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · {APP_NAME}</title>
+<style>
+  body {{ margin:0; background:#f6f3ee; color:#15171c; font:16px/1.6 "DM Sans",system-ui,"Segoe UI",Arial,sans-serif; }}
+  main {{ max-width:680px; margin:0 auto; padding:40px 20px 64px; }}
+  h1 {{ font-family:"Fraunces",Georgia,serif; font-weight:600; font-size:32px; margin:0 0 4px; }}
+  h2 {{ font-size:18px; margin:28px 0 6px; }}
+  .sub {{ color:#636875; margin:0 0 24px; }}
+  a {{ color:#d9480f; }}
+</style></head><body><main>{body_html}</main></body></html>"""
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy():
+    return simple_page("Privacy Policy", f"""
+<h1>Privacy Policy</h1>
+<p class="sub">{APP_NAME} · Last updated 23 December 2026</p>
+
+<h2>What we collect</h2>
+<p>Only what you give us to run the app: your <b>email address</b>, your <b>password</b>
+(stored only as a secure hash, never in plain text), and the <b>notes and files</b> you add.</p>
+
+<h2>How we use it</h2>
+<p>Only to let you log in and to show you your own notes and files. Nobody else can see them.</p>
+
+<h2>What we don't do</h2>
+<p>No ads, no analytics or tracking, no selling or sharing of your data with anyone.
+We do not access your contacts, location, camera or other phone data.</p>
+
+<h2>Where it is stored</h2>
+<p>Your data is stored in a PostgreSQL database (Neon) and the app runs on Render.
+All connections are encrypted (HTTPS). Your login token is kept on your device
+until you log out.</p>
+
+<h2>Deleting your data</h2>
+<p>You can delete your account at any time inside the app (<b>Delete account</b>, at the bottom
+of your notes). This permanently deletes your account, all your notes and all your files at once.
+See <a href="/delete-account">how to delete your account</a>.</p>
+
+<h2>Children</h2>
+<p>{APP_NAME} is not directed at children under 13.</p>
+
+<h2>Contact</h2>
+<p>Questions: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a></p>
+""")
+
+
+@app.get("/delete-account", response_class=HTMLResponse)
+def delete_account_info():
+    return simple_page("Delete your account", f"""
+<h1>Delete your {APP_NAME} account</h1>
+<p class="sub">You can delete your account and all your data at any time.</p>
+
+<h2>In the app</h2>
+<ol>
+  <li>Log in to {APP_NAME}.</li>
+  <li>Scroll to the bottom and open <b>Delete account</b>.</li>
+  <li>Enter your password and tap <b>Delete forever</b>, then <b>Confirm?</b></li>
+</ol>
+
+<h2>What is deleted</h2>
+<p>Your account (email and password), <b>all your notes</b> and <b>all your attached files</b>,
+permanently and straight away. Nothing is kept.</p>
+
+<h2>Can't log in?</h2>
+<p>Email <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a> from the address you signed up with,
+and we will delete your account within 7 days.</p>
+""")
+
 # --------------------------------------------------------------- PAGE
 
 PAGE = """<!doctype html>
@@ -482,6 +557,11 @@ PAGE = """<!doctype html>
   .danger form { margin: var(--s2) 0 0; }
   .danger .del { justify-self: start; border: 1px solid var(--danger); }
 
+  /* legal links at the bottom of the Login Card */
+  .legal { margin: var(--s3) 0 0; text-align: center; font-size: 13px; color: var(--muted); }
+  .legal a { color: var(--muted); text-decoration: none; }
+  .legal a:hover { color: var(--accent); text-decoration: underline; }
+
 </style>
 </head>
 <body>
@@ -534,6 +614,8 @@ PAGE = """<!doctype html>
         <button class="signup" id="signups" type="button">Sign Up</button>
         <p class="msg" id="msg-error"></p>
     </form>
+    <!-- Privacy and Delete account links -->
+    <p class="legal"><a href="/privacy">Privacy</a> · <a href="/delete-account">Delete account</a></p>
   </section>
 
 </main>
