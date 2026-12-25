@@ -447,11 +447,11 @@ def manifest():
              "type": "image/png", "purpose": "maskable"},
         ],
         "screenshots": [
-            {"src": "/static/screenshot/screen-phone-1.png", "sizes": "1080x1920", "type": "image/png", "label": "Log in or sign up"},
-            {"src": "/static/screenshot/screen-phone-2.png", "sizes": "720x1280", "type": "image/png", "label": "Your notes at a glance"},
-            {"src": "/static/screenshot/screen-phone-3.png", "sizes": "720x1280", "type": "image/png", "label": "Attach files to any note"},
-            {"src": "/static/screenshot/screen-wide-1.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Notes Login on desktop"},
-            {"src": "/static/screenshot/screen-wide-2.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Attach files to any note"},
+            {"src": "/static/screenshots/screen-phone-1.png", "sizes": "1080x1920", "type": "image/png", "label": "Log in or sign up"},
+            {"src": "/static/screenshots/screen-phone-2.png", "sizes": "720x1280", "type": "image/png", "label": "Your notes at a glance"},
+            {"src": "/static/screenshots/screen-phone-3.png", "sizes": "720x1280", "type": "image/png", "label": "Attach files to any note"},
+            {"src": "/static/screenshots/screen-wide-1.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Notes Login on desktop"},
+            {"src": "/static/screenshots/screen-wide-2.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Attach files to any note"},
         ],
     }, media_type="application/manifest+json")
 
