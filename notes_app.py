@@ -438,11 +438,20 @@ def manifest():
         "background_color": "#f6f3ee", "theme_color": "#d9480f",
         "id": "/",
         "description": "Simple notes with file attachments. Add, tick off and organise your notes.",
+        "orientation": "portrait",
+        "categories": ["productivity"],
         "icons": [
             {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
             {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
             {"src": "/static/icon-maskable-512.png", "sizes": "512x512",
              "type": "image/png", "purpose": "maskable"},
+        ],
+        "screenshots": [
+            {"src": "/static/screen-phone-1.png", "sizes": "1080x1920", "type": "image/png", "label": "Log in or sign up"},
+            {"src": "/static/screen-phone-2.png", "sizes": "720x1280", "type": "image/png", "label": "Your notes at a glance"},
+            {"src": "/static/screen-phone-3.png", "sizes": "720x1280", "type": "image/png", "label": "Attach files to any note"},
+            {"src": "/static/screen-wide-1.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Notes Login on desktop"},
+            {"src": "/static/screen-wide-2.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Attach files to any note"},
         ],
     }, media_type="application/manifest+json")
 
