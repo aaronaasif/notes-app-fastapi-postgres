@@ -1,7 +1,7 @@
-"""Notes app: FastAPI + PostgreSQL + vanilla JS
+"""Notefold: FastAPI + PostgreSQL + vanilla JS
 
 Run:  uvicorn notes_app:app --reload
-Open: http://127.0.0.1:8000/        (the notes page)
+Open: http://127.0.0.1:8000/        (the Notefold page)
       http://127.0.0.1:8000/docs    (automatic API test page)
 """
 from fastapi.responses import JSONResponse
@@ -31,7 +31,7 @@ ph = PasswordHash.recommended()
 
 oauth2 = OAuth2PasswordBearer(tokenUrl="login")
 
-app = FastAPI(title="Notes app")
+app = FastAPI(title="Notefold")
 
 # Use psycopg to connect to a PostgreSQL database instead of sqlite3
 import psycopg
@@ -433,7 +433,7 @@ app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), na
 @app.get("/manifest.json")
 def manifest():
     return JSONResponse({
-        "name": "Notes", "short_name": "Notes",
+        "name": "Notefold", "short_name": "Notefold",
         "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": "#f6f3ee", "theme_color": "#d9480f",
         "id": "/",
@@ -450,14 +450,14 @@ def manifest():
             {"src": "/static/screenshots/screen-phone-1.png", "sizes": "1080x1920", "type": "image/png", "label": "Log in or sign up"},
             {"src": "/static/screenshots/screen-phone-2.png", "sizes": "720x1280", "type": "image/png", "label": "Your notes at a glance"},
             {"src": "/static/screenshots/screen-phone-3.png", "sizes": "720x1280", "type": "image/png", "label": "Attach files to any note"},
-            {"src": "/static/screenshots/screen-wide-1.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Notes Login on desktop"},
+            {"src": "/static/screenshots/screen-wide-1.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Notefold Login on desktop"},
             {"src": "/static/screenshots/screen-wide-2.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Attach files to any note"},
         ],
     }, media_type="application/manifest+json")
 
 # Service worker: must be served from the root so it controls the whole app.
 SW_JS = """
-const CACHE = "notes-v1";
+const CACHE = "notefold-v1";
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(["/offline", "/static/icon-192.png"])));
   self.skipWaiting();
@@ -479,7 +479,7 @@ def service_worker():
 @app.get("/offline", response_class=HTMLResponse)
 def offline():
     return simple_page("Offline", """<h1>You're offline</h1>
-<p class="sub">Notes needs an internet connection. Check your connection and try again.</p>""")
+<p class="sub">Notefold needs an internet connection. Check your connection and try again.</p>""")
 
 # --------------------------------------------------------------- PAGE
 
@@ -491,7 +491,7 @@ PAGE = """<!doctype html>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#d9480f">
 <link rel="icon" href="/static/icon-192.png">
-<title>Notes</title>
+<title>Notefold</title>
 <style>
 
   :root {
@@ -631,7 +631,7 @@ PAGE = """<!doctype html>
   <section class="sec-block" id="app" hidden>
 
     <header class="topbar">
-        <h1>Notes</h1>
+        <h1>Notefold</h1>
         <div class="who-box">
             <span class="sub">Signed in as <span id="who"></span></span>
             <button type="button" class="logout" id="logout">Log Out</button>
@@ -665,7 +665,7 @@ PAGE = """<!doctype html>
   
   <!--This is Login Auth Card -->
   <section class="sec-block auth-card" id="auth" hidden>
-    <h1>Notes</h1>
+    <h1>Notefold</h1>
     <p class="sub">Log in or create an account.</p>
     <form id="auth-form">
         <input type="email" id="email" placeholder="enter your email address" required maxlength="120">
