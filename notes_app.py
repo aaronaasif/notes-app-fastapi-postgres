@@ -422,6 +422,16 @@ def delete_account_info():
 <p>Your account (email and password), <b>all your notes</b> and <b>all your attached files</b>,
 permanently and straight away. Nothing is kept.</p>
 
+<h2>Delete single notes or files (keep your account)</h2>
+<ol>
+  <li>Log in to {APP_NAME}.</li>
+  <li><b>To delete a note:</b> tap <b>Delete</b> on the note, then <b>Confirm?</b>.
+      The note and all its attached files are deleted permanently.</li>
+  <li><b>To delete one file:</b> tap <b>Files</b> on the note, then <b>Delete</b>
+      next to the file, then <b>Confirm?</b>.</li>
+</ol>
+<p>Deleted notes and files are removed straight away. Your account and your other notes stay.</p>
+
 <h2>Can't log in?</h2>
 <p>Email <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a> from the address you signed up with,
 and we will delete your account within 7 days.</p>
