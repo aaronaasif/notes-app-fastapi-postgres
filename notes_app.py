@@ -447,11 +447,11 @@ def manifest():
              "type": "image/png", "purpose": "maskable"},
         ],
         "screenshots": [
-            {"src": "/static/screenshots/screen-phone-1.png", "sizes": "1080x1920", "type": "image/png", "label": "Log in or sign up"},
-            {"src": "/static/screenshots/screen-phone-2.png", "sizes": "720x1280", "type": "image/png", "label": "Your notes at a glance"},
-            {"src": "/static/screenshots/screen-phone-3.png", "sizes": "720x1280", "type": "image/png", "label": "Attach files to any note"},
+            {"src": "/static/screenshots/screen-phone-1.png", "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "Log in or sign up"},
+            {"src": "/static/screenshots/screen-phone-2.png", "sizes": "720x1280", "type": "image/png",  "form_factor": "narrow","label": "Your notes at a glance"},
+            {"src": "/static/screenshots/screen-phone-3.png", "sizes": "720x1280", "type": "image/png", "form_factor": "narrow", "label": "Attach files to any note"},
             {"src": "/static/screenshots/screen-wide-1.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Notefold Login on desktop"},
-            {"src": "/static/screenshots/screen-wide-2.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Attach files to any note"},
+            {"src": "/static/screenshots/screen-wide-2.png", "sizes": "1920x1080", "type": "image/png", "form_factor": "wide", "label": "Your notes on desktop"},
         ],
     }, media_type="application/manifest+json")
 
@@ -480,6 +480,13 @@ def service_worker():
 def offline():
     return simple_page("Offline", """<h1>You're offline</h1>
 <p class="sub">Notefold needs an internet connection. Check your connection and try again.</p>""")
+
+# Proves this website owns the Android app, so it opens without a browser bar.
+ASSET_LINKS = Path(__file__).parent / "assetlinks.json"
+
+@app.get("/.well-known/assetlinks.json")
+def asset_links():
+    return Response(ASSET_LINKS.read_text(), media_type="application/json")
 
 # --------------------------------------------------------------- PAGE
 

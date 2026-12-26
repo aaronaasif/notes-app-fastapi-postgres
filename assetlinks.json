@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.eastcomputingco.notefold",
+        "sha256_cert_fingerprints": ["FC:7C:3C:C2:07:A3:5D:81:A8:D2:0A:C5:A9:45:7F:CB:CD:02:B2:71:FA:99:B5:8F:7A:BD:34:71:C2:07:B2:B5"]
+      }
+    }]
