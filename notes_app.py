@@ -537,9 +537,12 @@ PAGE = """<!doctype html>
            background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
   #count:empty { display: none; }
 
+  /* search box */
+  #search { margin: 0 0 var(--s3); }
+
   /* forms and inputs */
   form { display: grid; gap: var(--s2); margin: 0 0 var(--s4); }
-  input[type=text], input[type=email], input[type=password], textarea {
+  input[type=text], input[type=email], input[type=password],input[type=search], textarea {
     width: 100%; font: inherit; color: var(--ink); background: #fff;
     padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
   textarea { min-height: 70px; resize: vertical; }
@@ -667,6 +670,8 @@ PAGE = """<!doctype html>
         <p class="msg" id="msg"></p>
     </form>
 
+    <input type="search" id="search" placeholder="Search notes" autocomplete="off" aria-label="Search notes">
+    
     <div id="list"></div>
 
     <!-- Delete account section -->
@@ -716,6 +721,9 @@ PAGE = """<!doctype html>
     const logoutEl = document.getElementById("logout");
     const signupEl = document.getElementById("signups");
     const loginEl = document.getElementById("login");
+    const searchEl = document.getElementById("search");
+    
+    let allNotes = [];          // every note from the server; the list shows the ones that match
 
 
     function showAuth() { authEl.hidden = false; appEl.hidden = true; }
@@ -872,6 +880,8 @@ PAGE = """<!doctype html>
         whoEl.textContent = "";
         countEl.textContent = "";
         showAuthError("");
+        searchEl.value = "";
+        allNotes = [];
     });
 
     // Delete account: password check on the server, then back to the login card.
@@ -912,24 +922,39 @@ PAGE = """<!doctype html>
         countEl.textContent = total ? `${done} of ${total} done` : "";
     }
 
-    // Ask the API for all notes and draw them.
+    // Ask the API for all notes, keep them, and draw the ones matching the search.
     async function loadNotes() {
         const res = await api("/notes");
         if (!res.ok) return;
-        const notes = await res.json();
-    
-        listEl.innerHTML = "";
-        if (notes.length === 0) {
-        const empty = document.createElement("p");
-        empty.className = "empty";
-        empty.textContent = "No notes yet. Add your first one above.";
-        listEl.appendChild(empty);
-        return;
-        } else {
-            for (const n of notes) listEl.appendChild(drawNote(n));
-            }
-        updateDoneCount();  // Update the done count after drawing notes
+        allNotes = await res.json();
+        drawList();
     }
+
+    // Draw the notes whose title or details contain every word typed in the search box.
+    function drawList() {
+        const words = searchEl.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const shown = allNotes.filter(n => {
+            const text = (n.title + " " + n.body).toLowerCase();
+            return words.every(w => text.includes(w));
+        });
+        listEl.innerHTML = "";
+        if (shown.length === 0) {
+            const empty = document.createElement("p");
+            empty.className = "empty";
+            empty.textContent = allNotes.length ? "No notes match your search." : "No notes yet. Add your first one above.";
+            listEl.appendChild(empty);
+        }
+        for (const n of shown) listEl.appendChild(drawNote(n));
+        updateDoneCount();
+    }
+
+    // Count from all notes, not just the ones shown by the search.
+    function updateDoneCount() {
+        const done = allNotes.filter(n => n.done).length;
+        countEl.textContent = allNotes.length ? `${done} of ${allNotes.length} done` : "";
+    }
+
+    searchEl.addEventListener("input", drawList);
 
     
     // First click asks "Confirm?"; a second click within 3 seconds runs the action.
