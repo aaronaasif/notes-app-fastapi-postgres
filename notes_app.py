@@ -1144,6 +1144,34 @@ PAGE = """<!doctype html>
         return (bytes / 1024 / 1024).toFixed(1) + " MB";
     }
 
+    // Phone photos are large. Shrink JPG/PNG images to at most 1600 px on the
+    // longest side and save them as JPEG before uploading. Other files are untouched.
+    const MAX_SIDE = 1600;
+
+    async function shrinkImage(file) {
+        if (!/^image\/(jpeg|png)$/.test(file.type)) return file;
+        let img;
+        try {
+            img = await createImageBitmap(file, { imageOrientation: "from-image" });  // keeps phone rotation
+        } catch (e) {
+            return file;                                   // can't read it: upload as it is
+        }
+        const scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+        const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";                            // PNG transparency becomes white, not black
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        img.close();
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
+        if (!blob || blob.size >= file.size) return file;  // not smaller: keep the original
+        const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+        return new File([blob], name, { type: "image/jpeg" });
+    }
+
     function setFilesLabel(btn, count) {
         btn.textContent = "Files";
         if (count) {
@@ -1278,12 +1306,19 @@ PAGE = """<!doctype html>
         up.className = "submit";
         up.textContent = "Attach";
         up.addEventListener("click", async () => {
-            const file = input.files[0];
+            let file = input.files[0];
             if (!file) { showCardError(panel, "Choose a file first."); return; }
-            if (file.size > MAX_UPLOAD) { showCardError(panel, "The file is larger than 2 MB."); return; }
             showCardError(panel, "");
             up.disabled = true;
-            const body = new FormData();          // no Content-Type header: the browser sets it
+            up.textContent = "Preparing…";
+            file = await shrinkImage(file);                // big photos become a few hundred KB
+            up.textContent = "Attach";
+            if (file.size > MAX_UPLOAD) {
+                showCardError(panel, "The file is too large. PDF and TXT files can be up to " + formatSize(MAX_UPLOAD) + ".");
+                up.disabled = false;
+                return;
+            }
+            const body = new FormData();                   // no Content-Type header: the browser sets it
             body.append("file", file);
             try {
                 const res = await api("/notes/" + n.id + "/attachments", { method: "POST", body });
