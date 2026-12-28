@@ -612,6 +612,7 @@ PAGE = """<!doctype html>
     .note .del   { grid-column: 4; grid-row: 2; justify-self: start; }
     .file-row { gap: var(--s1); }
     .attach input[type=file] { flex-basis: 100%; }   /* picker on its own line, Attach below */
+    .note.editing > * { grid-column: 1 / -1; grid-row: auto; }   /* edit form: one field per row */
   }
 
   /*messages and empty state */
@@ -659,9 +660,9 @@ PAGE = """<!doctype html>
   
     <p class="sub" id="count"></p>
     
-    <form id="form">
-        <input type="text" id="title" placeholder="Title" required maxlength="120">
-        <textarea id="body" placeholder="Details (optional)"></textarea>
+    <form id="form" autocomplete="off">
+        <input type="text" id="title" placeholder="Title" required maxlength="120" autocomplete="off">
+    <textarea id="body" placeholder="Details (optional)" autocomplete="off"></textarea>
         <button class="submit" id="submit" type="submit">Submit</button>
         <p class="msg" id="msg"></p>
     </form>
@@ -685,7 +686,7 @@ PAGE = """<!doctype html>
     <h1>Notefold</h1>
     <p class="sub">Log in or create an account.</p>
     <form id="auth-form">
-        <input type="email" id="email" placeholder="enter your email address" required maxlength="120">
+        <input type="email" id="email" autocomplete="username" placeholder="enter your email address" required maxlength="120">
         <input type="password" id="password" autocomplete="current-password" placeholder="enter your password" required maxlength="50" minlength="8">
         <button class="submit" id="login" type="submit">Log In</button>
         <button class="signup" id="signups" type="button">Sign Up</button>
@@ -1278,8 +1279,11 @@ PAGE = """<!doctype html>
         return wrap;
     }
 
+    // Clear the note form whenever the page is shown again (back button / reopening the app)
+    window.addEventListener("pageshow", () => form.reset());
+
     // check for a token and load the notes if it is valid
-    init();  
+    init();
 
     // Register the service worker for offline support
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
