@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from pathlib import Path
+from typing import Optional
 
 import os
 import re
@@ -54,6 +55,7 @@ def setup():
                    password_hash TEXT NOT NULL
                )"""
         )
+
         db.execute(
             """CREATE TABLE IF NOT EXISTS notes (
                    id      INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -63,6 +65,9 @@ def setup():
                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
                )"""
         )
+
+        db.execute("ALTER TABLE notes ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ")
+
         db.execute(
             """CREATE TABLE IF NOT EXISTS attachments (
                    id           INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -84,6 +89,7 @@ class NoteIn(BaseModel):
     title: str
     body: str = ""
     done: bool = False
+    due_at: Optional[datetime] = None      # reminder time, or none
 
 # class for user login and registration
 class SignupIn(BaseModel):
@@ -153,8 +159,8 @@ def me(user_id: int = Depends(current_user_id)):
 def add_note(note: NoteIn, user_id: int = Depends(current_user_id)):
     with get_db() as db:
         cur = db.execute(
-            "INSERT INTO notes (title, body, done, user_id) VALUES (%s, %s, %s, %s) RETURNING id",
-            (note.title, note.body, note.done, user_id),
+            "INSERT INTO notes (title, body, done, due_at, user_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (note.title, note.body, note.done, note.due_at, user_id),
         )
         row = cur.fetchone()
         return {"id": row["id"], **note.model_dump()}
@@ -165,8 +171,8 @@ def add_note(note: NoteIn, user_id: int = Depends(current_user_id)):
 def update_note(note_id: int, note: NoteIn, user_id: int = Depends(current_user_id)):
     with get_db() as db:
         cur = db.execute(
-            "UPDATE notes SET title = %s, body = %s, done = %s WHERE id = %s AND user_id = %s",
-            (note.title, note.body, note.done, note_id, user_id),
+            "UPDATE notes SET title = %s, body = %s, done = %s, due_at = %s WHERE id = %s AND user_id = %s",
+            (note.title, note.body, note.done, note.due_at, note_id, user_id),
         )
         if cur.rowcount == 0:
             raise HTTPException(404, "Note not found")
@@ -178,7 +184,7 @@ def update_note(note_id: int, note: NoteIn, user_id: int = Depends(current_user_
 def get_note(note_id: int, user_id: int = Depends(current_user_id)):
     with get_db() as db:
         cur = db.execute(
-            "SELECT id, title, body, done FROM notes WHERE id = %s AND user_id = %s",
+            "SELECT id, title, body, done, due_at FROM notes WHERE id = %s AND user_id = %s",
             (note_id, user_id),
         )
         row = cur.fetchone()
@@ -192,7 +198,7 @@ def get_note(note_id: int, user_id: int = Depends(current_user_id)):
 def list_notes(user_id: int = Depends(current_user_id)):
     with get_db() as db:
         return db.execute(
-            """SELECT n.id, n.title, n.body, n.done,
+            """SELECT n.id, n.title, n.body, n.done, n.due_at,
                     (SELECT count(*) FROM attachments a WHERE a.note_id = n.id) AS files
                FROM notes n WHERE n.user_id = %s ORDER BY n.id DESC""",
             (user_id,),
@@ -355,7 +361,7 @@ def delete_account(body: DeleteAccount, user_id: int = Depends(current_user_id))
 
 # ------------------------------------------------------ PUBLIC PAGES
 CONTACT_EMAIL = "teamsebt11@gmail.com"     # ← put your support email here
-APP_NAME = "Notes"
+APP_NAME = "Notefold"
 
 def simple_page(title, body_html):
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -500,7 +506,7 @@ def asset_links():
 
 # --------------------------------------------------------------- PAGE
 
-PAGE = """<!doctype html>
+PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -542,7 +548,7 @@ PAGE = """<!doctype html>
 
   /* forms and inputs */
   form { display: grid; gap: var(--s2); margin: 0 0 var(--s4); }
-  input[type=text], input[type=email], input[type=password],input[type=search], textarea {
+  input[type=text], input[type=email], input[type=password],input[type=search],input[type=datetime-local], textarea {
     width: 100%; font: inherit; color: var(--ink); background: #fff;
     padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
   textarea { min-height: 70px; resize: vertical; }
@@ -642,6 +648,14 @@ PAGE = """<!doctype html>
   .legal { margin: var(--s3) 0 0; text-align: center; font-size: 13px; color: var(--muted); }
   .legal a { color: var(--muted); text-decoration: none; }
   .legal a:hover { color: var(--accent); text-decoration: underline; }
+  
+  /* due date lines */
+  .due { display: grid; gap: 4px; color: var(--muted); font-size: 14px; }
+  .due-line { font-size: 14px; }
+  .due-line.today   { color: var(--accent); font-weight: 600; }
+  .due-line.overdue { color: var(--danger); font-weight: 600; }
+  .cal { color: var(--accent); font-weight: 600; text-decoration: none; }
+  .cal:hover { text-decoration: underline; }
 
 </style>
 </head>
@@ -665,7 +679,10 @@ PAGE = """<!doctype html>
     
     <form id="form" autocomplete="off">
         <input type="text" id="title" placeholder="Title" required maxlength="120" autocomplete="off">
-    <textarea id="body" placeholder="Details (optional)" autocomplete="off"></textarea>
+        <textarea id="body" placeholder="Details (optional)" autocomplete="off"></textarea>
+        <label class="due">Reminder (optional)
+            <input type="datetime-local" id="due">
+        </label>
         <button class="submit" id="submit" type="submit">Submit</button>
         <p class="msg" id="msg"></p>
     </form>
@@ -722,9 +739,30 @@ PAGE = """<!doctype html>
     const signupEl = document.getElementById("signups");
     const loginEl = document.getElementById("login");
     const searchEl = document.getElementById("search");
+    const dueEl = document.getElementById("due");
     
     let allNotes = [];          // every note from the server; the list shows the ones that match
 
+    // <input type="datetime-local"> uses local time; the server stores UTC.
+    function toISO(local) { return local ? new Date(local).toISOString() : null; }
+    function toLocalInput(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
+
+    function dueLabel(iso) {
+        return new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    }
+    
+    // Google Calendar "new event" link, 30 minutes long, with the note as details.
+    function calendarLink(n) {
+        const stamp = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+        const start = new Date(n.due_at), end = new Date(start.getTime() + 30 * 60000);
+        const p = new URLSearchParams({ action: "TEMPLATE", text: n.title,
+            details: (n.body ? n.body + "\n\n" : "") + "From Notefold", dates: stamp(start) + "/" + stamp(end) });
+        return "https://calendar.google.com/calendar/render?" + p;
+    }
 
     function showAuth() { authEl.hidden = false; appEl.hidden = true; }
     function showApp()  { authEl.hidden = true;  appEl.hidden = false; }
@@ -915,12 +953,6 @@ PAGE = """<!doctype html>
         });
     });
 
-    // Function to update the done count based on the current notes in the list
-    function updateDoneCount() {
-        const total = listEl.querySelectorAll(".note").length;
-        const done  = listEl.querySelectorAll(".note.done").length;
-        countEl.textContent = total ? `${done} of ${total} done` : "";
-    }
 
     // Ask the API for all notes, keep them, and draw the ones matching the search.
     async function loadNotes() {
@@ -998,6 +1030,24 @@ PAGE = """<!doctype html>
         text.appendChild(p);
         }
 
+        // due date line, if any
+        if (n.due_at) {
+            const d = new Date(n.due_at), now = new Date();
+            const line = document.createElement("p");
+            line.className = "due-line"
+                + (!n.done && d < now ? " overdue" : "")
+                + (d.toDateString() === now.toDateString() ? " today" : "");
+            line.textContent = "⏰ " + dueLabel(n.due_at) + " · ";
+            const cal = document.createElement("a");
+            cal.className = "cal";
+            cal.href = calendarLink(n);
+            cal.target = "_blank";
+            cal.rel = "noopener";
+            cal.textContent = "Add to Calendar";
+            line.appendChild(cal);
+            text.appendChild(line);
+        }
+        
         // add delete button to each note card
         const del = document.createElement("button");
         del.className = "del";
@@ -1039,6 +1089,11 @@ PAGE = """<!doctype html>
         const bodyIn = document.createElement("textarea");
         bodyIn.value = n.body;
 
+        // due date input
+        const dueIn = document.createElement("input");
+        dueIn.type = "datetime-local";
+        dueIn.value = toLocalInput(n.due_at);
+
         const save = document.createElement("button");
         save.className = "submit";
         save.textContent = "Save";
@@ -1057,7 +1112,8 @@ PAGE = """<!doctype html>
             const res = await api("/notes/" + n.id, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: title, body: bodyIn.value.trim(), done: n.done }),
+                body: JSON.stringify({ title: title, body: bodyIn.value.trim(), done: n.done,
+                    due_at: toISO(dueIn.value) }),
             });
             if (!res.ok) { err.textContent = "Could not save changes."; return; }
             await loadNotes();
@@ -1078,8 +1134,9 @@ PAGE = """<!doctype html>
         actions.className = "actions";
         actions.append(save, cancel);
 
-        card.append(titleIn, bodyIn, err, actions);
+                card.append(titleIn, bodyIn, dueIn, err, actions);
         titleIn.focus();
+
     }
 
     // The Submit button: send the form to the API as a new note.
@@ -1091,7 +1148,8 @@ PAGE = """<!doctype html>
             const res = await api("/notes", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: titleEl.value.trim(), body: bodyEl.value.trim(), done: false }),
+                body: JSON.stringify({ title: titleEl.value.trim(), body: bodyEl.value.trim(),
+                    done: false, due_at: toISO(dueEl.value) }),
             });
             if (!res.ok) { showError("Could not save the note."); return; }
             form.reset();
@@ -1115,7 +1173,7 @@ PAGE = """<!doctype html>
             const res = await api("/notes/" + n.id, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: n.title, body: n.body, done: done }),
+                body: JSON.stringify({ title: n.title, body: n.body, done: done, due_at: n.due_at }),
             });
             if (res.ok) return;                  // success: the page is already correct
         } catch (err) { /* network failure: fall through to the error path */ }
