@@ -548,11 +548,32 @@ PAGE = r"""<!doctype html>
 
   /* forms and inputs */
   form { display: grid; gap: var(--s2); margin: 0 0 var(--s4); }
-  input[type=text], input[type=email], input[type=password],input[type=search],input[type=datetime-local], textarea {
+  input[type=text], input[type=email], input[type=password],input[type=search], textarea {
     width: 100%; font: inherit; color: var(--ink); background: #fff;
     padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
   textarea { min-height: 70px; resize: vertical; }
   input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+
+ /* reminder field: fits the card on every phone, with a calendar icon on the right */
+  input[type=datetime-local] {
+    -webkit-appearance: none;      /* let our CSS control the size on iPhone */
+    appearance: none;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 10px 44px 10px 12px;
+    color: var(--ink);
+    cursor: pointer;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d9480f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M16 3v4M8 3v4M3 10h18'/%3E%3C/svg%3E") no-repeat right 12px center / 20px;
+  }
+  /* iPhone: keep the chosen date left-aligned like the other fields */
+  input[type=datetime-local]::-webkit-date-and-time-value { text-align: left; }
+  /* Chrome's own icon: invisible, but it sits over ours so clicking opens the picker */
+  input[type=datetime-local]::-webkit-calendar-picker-indicator {
+    opacity: 0; cursor: pointer; width: 24px; height: 24px; margin-right: -4px;
+  }
 
   /* buttons */
   button { font: inherit; font-weight: 600; cursor: pointer; border: 1px solid transparent;
