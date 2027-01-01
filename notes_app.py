@@ -567,13 +567,15 @@ PAGE = r"""<!doctype html>
     color: var(--ink);
     cursor: pointer;
     background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d9480f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M16 3v4M8 3v4M3 10h18'/%3E%3C/svg%3E") no-repeat right 12px center / 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font: inherit;
   }
   /* iPhone: keep the chosen date left-aligned like the other fields */
   input[type=datetime-local]::-webkit-date-and-time-value { text-align: left; }
   /* Chrome's own icon: invisible, but it sits over ours so clicking opens the picker */
-  input[type=datetime-local]::-webkit-calendar-picker-indicator {
-    opacity: 0; cursor: pointer; width: 24px; height: 24px; margin-right: -4px;
-  }
+  input[type=datetime-local]::-webkit-calendar-picker-indicator { opacity: 0; }
+  
 
   /* buttons */
   button { font: inherit; font-weight: 600; cursor: pointer; border: 1px solid transparent;
@@ -761,6 +763,7 @@ PAGE = r"""<!doctype html>
     const loginEl = document.getElementById("login");
     const searchEl = document.getElementById("search");
     const dueEl = document.getElementById("due");
+    openPickerOnClick(dueEl);
     
     let allNotes = [];          // every note from the server; the list shows the ones that match
 
@@ -774,6 +777,13 @@ PAGE = r"""<!doctype html>
 
     function dueLabel(iso) {
         return new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    }
+
+    // Open the date picker when the reminder field is clicked anywhere (Chrome, Edge, Safari 16+).
+    function openPickerOnClick(input) {
+        input.addEventListener("click", () => {
+            try { input.showPicker(); } catch (e) { /* older browsers: normal behaviour */ }
+        });
     }
     
     // Google Calendar "new event" link, 30 minutes long, with the note as details.
@@ -1114,6 +1124,7 @@ PAGE = r"""<!doctype html>
         const dueIn = document.createElement("input");
         dueIn.type = "datetime-local";
         dueIn.value = toLocalInput(n.due_at);
+        openPickerOnClick(dueIn);
 
         const save = document.createElement("button");
         save.className = "submit";
